@@ -50,3 +50,21 @@ alter table public.donors enable row level security;
 alter table public.requests enable row level security;
 alter table public.responses enable row level security;
 -- قصدًا مفيش create policy: الوصول العام مقفول تمامًا، والسيرفر بيعدي بـ service_role.
+
+grant all on public.donors, public.requests, public.responses to service_role;
+grant usage, select on all sequences in schema public to service_role;
+
+create table if not exists public.push_subscriptions (
+  id uuid primary key default gen_random_uuid(),
+  owner_token_hash text not null,
+  endpoint text not null unique,
+  subscription jsonb not null,
+  created_at timestamptz not null default now()
+);
+create table if not exists public.app_settings (
+  key text primary key,
+  value jsonb not null
+);
+alter table public.push_subscriptions enable row level security;
+alter table public.app_settings enable row level security;
+grant all on public.push_subscriptions, public.app_settings to service_role;

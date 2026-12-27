@@ -1,7 +1,7 @@
 // متبرعين بالدم — Service Worker
 // غيّر رقم النسخة مع كل تحديث تنشره، والبرنامج هيشوف التحديث لوحده
 // ويظهر للمستخدم نافذة «في تحديث جديد».
-const VERSION = '1.0.0';
+const VERSION = '1.1.0';
 const CACHE = `blood-donors-${VERSION}`;
 const CORE = ['/', '/index.html', '/style.css', '/app.js', '/manifest.webmanifest', '/icon.svg'];
 
@@ -39,4 +39,16 @@ self.addEventListener('fetch', (event) => {
       })
       .catch(() => caches.match(event.request).then((hit) => hit || caches.match('/index.html')))
   );
+});
+
+self.addEventListener('push', (event) => {
+  let data = { title: 'متبرعين بالدم', body: 'في طلب دم جديد يناسب فصيلتك' };
+  try { data = { ...data, ...event.data.json() }; } catch {}
+  event.waitUntil(self.registration.showNotification(data.title, {
+    body: data.body, icon: '/icon.svg', badge: '/icon.svg', dir: 'rtl', lang: 'ar',
+  }));
+});
+self.addEventListener('notificationclick', (event) => {
+  event.notification.close();
+  event.waitUntil(clients.openWindow('/'));
 });

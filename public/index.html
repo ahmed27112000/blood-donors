@@ -13,7 +13,7 @@
 <body>
 <header class="topbar">
   <div class="brand"><span class="drop" aria-hidden="true">🩸</span> متبرعين بالدم</div>
-  <div class="city">المنصورة</div>
+  <button class="btn btn-green install-btn" id="install-btn">📲 ثبّت التطبيق</button>
 </header>
 
 <main id="app">
@@ -56,6 +56,12 @@
   <section class="page hidden" id="page-donor">
     <h2>ملفي كمتبرع</h2>
     <div id="donor-status"></div>
+    <div id="my-accepted" class="cards"></div>
+    <div class="notice">
+      <strong>إشعارات طلبات الدم</strong>
+      <p>لو فعّلتها هيجيلك إشعار لما ييجي طلب يناسب فصيلتك. تقدر تقفلها في أي وقت.</p>
+      <button class="btn btn-green" id="notify-btn">فعّل الإشعارات</button>
+    </div>
     <form id="donor-form" novalidate>
       <label>الاسم
         <input name="name" type="text" autocomplete="name" placeholder="اسمك">
@@ -65,8 +71,11 @@
         <div class="blood-grid" id="donor-blood"></div>
         <p class="hint" id="donor-compat"></p>
       </fieldset>
-      <label>المدينة / الحي
-        <input name="area" type="text" placeholder="مثال: جديلة، المنصورة">
+      <label>المنطقة (المنصورة)
+        <select name="area_select" id="area-select"></select>
+      </label>
+      <label id="area-other-wrap" class="hidden">اكتب منطقتك
+        <input name="area_other" type="text" placeholder="اسم المنطقة">
       </label>
       <label>رقم الموبايل (خاص)
         <input name="phone" type="tel" inputmode="tel" autocomplete="tel" placeholder="01xxxxxxxxx">

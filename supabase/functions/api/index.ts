@@ -1,6 +1,8 @@
 // متبرعين بالدم — API على Supabase Edge Functions
 // بيشتغل جوه Supabase نفسه، فبيستخدم مفتاح الخدمة من بيئة Supabase تلقائيًا
 // ومفيش أي مفتاح سري بيتنقل أو يتحط في أي مكان تاني.
+// @ts-ignore npm specifier
+import webpush from 'npm:web-push@3.6.7';
 const SUPABASE_URL = Deno.env.get('SUPABASE_URL')!;
 const SERVICE_KEY = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
 
@@ -120,6 +122,34 @@ function shapeState(data: any, ownerHash: string) {
   };
 }
 
+
+async function vapidKeys() {
+  const rows = await rest('GET', 'app_settings', '?key=eq.vapid&select=value');
+  if (rows && rows[0]) return rows[0].value;
+  const keys = webpush.generateVAPIDKeys();
+  await rest('POST', 'app_settings', '?on_conflict=key', { key: 'vapid', value: keys });
+  return keys;
+}
+async function notifyMatchingDonors(request: any, data: any) {
+  try {
+    const keys = await vapidKeys();
+    webpush.setVapidDetails('mailto:blood-donors@example.com', keys.publicKey, keys.privateKey);
+    const eligibleHashes = new Set(data.donors
+      .filter((d: any) => d.owner_token_hash !== request.owner_token_hash &&
+        CAN_DONATE_TO[d.blood_type]?.includes(request.blood_type) && isEligible(d))
+      .map((d: any) => d.owner_token_hash));
+    if (!eligibleHashes.size) return;
+    const subs = await rest('GET', 'push_subscriptions', '?select=*');
+    const payload = JSON.stringify({
+      title: 'محتاجين دم فصيلة ' + request.blood_type,
+      body: request.hospital + ' — محتاجين ' + request.bags + ' كيس. التبرع مجاني تمامًا.',
+    });
+    await Promise.allSettled(subs
+      .filter((x: any) => eligibleHashes.has(x.owner_token_hash))
+      .map((x: any) => webpush.sendNotification(x.subscription, payload)));
+  } catch (e) { console.error('push failed', e); }
+}
+
 Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: CORS });
   const url = new URL(req.url);
@@ -128,6 +158,10 @@ Deno.serve(async (req) => {
   const ownerHash = token ? await sha256(token) : '';
   try {
     if (path === '/state' && req.method === 'GET') return json(200, shapeState(await all(), ownerHash));
+    if (path === '/push-key' && req.method === 'GET') {
+      const keys = await vapidKeys();
+      return json(200, { public_key: keys.publicKey });
+    }
     if (!token || token.length < 16) return json(400, { error: 'هوية الجهاز ناقصة' });
     const body = req.method === 'POST' ? await req.json().catch(() => ({})) : {};
     const data = await all();
@@ -146,6 +180,14 @@ Deno.serve(async (req) => {
       await rest('POST', 'donors', '?on_conflict=owner_token_hash', {
         owner_token_hash: ownerHash, name, blood_type: body.blood_type, area, phone,
         last_donation: last, updated_at: nowISO(),
+      });
+      return json(200, { ok: true });
+    }
+    if (path === '/push-subscribe' && req.method === 'POST') {
+      const sub = body.subscription;
+      if (!sub || !sub.endpoint) return json(400, { error: 'اشتراك مش صحيح' });
+      await rest('POST', 'push_subscriptions', '?on_conflict=endpoint', {
+        owner_token_hash: ownerHash, endpoint: sub.endpoint, subscription: sub,
       });
       return json(200, { ok: true });
     }
@@ -169,6 +211,7 @@ Deno.serve(async (req) => {
         owner_token_hash: ownerHash, blood_type: body.blood_type, hospital, bags,
         contact_phone: phone, status: 'searching',
       });
+      await notifyMatchingDonors(rows[0], data);
       return json(200, { ok: true, id: rows[0].id });
     }
     const m = path.match(/^\/requests\/([\w-]+)\/(respond|complete|cancel)$/);

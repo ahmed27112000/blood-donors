@@ -1,5 +1,5 @@
 // متبرعين بالدم — واجهة عربية RTL
-const APP_VERSION = '1.0.0';
+const APP_VERSION = '1.1.0';
 window.APP_VERSION = APP_VERSION;
 {
   const el = document.getElementById('app-version');
@@ -34,6 +34,9 @@ const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '
 const waPhone = (p) => '20' + String(p).replace(/\D/g, '').replace(/^0/, '');
 const waLink = (phone, text) => `https://api.whatsapp.com/send?phone=${waPhone(phone)}&text=${encodeURIComponent(text)}`;
 const waShare = (text) => `https://api.whatsapp.com/send?text=${encodeURIComponent(text)}`;
+
+// مناطق المنصورة — اختيار جاهز أسهل من الكتابة
+const AREAS = ['جديلة','توريل','حي الجامعة','المشاية','شارع الجيش','شارع بورسعيد','الجلاء','قناة السويس','سامية الجمل','أحمد ماهر','الترعة','الحوار','الدراسات','السكه الجديدة','المختلط','الحسينية','كفر البدماص','عزبة الشال','قولنجيل','ميت حدر','سندوب','المنصورة الجديدة','طلخا','نبروه','أجا','السنبلاوين','ميت غمر','دكرنس','منية النصر','شربين','بلقاس','المنزلة','المطرية','جمصة'];
 
 function toast(msg) {
   const t = $('#toast');
@@ -173,9 +176,11 @@ function render() {
   badge.classList.toggle('hidden', state.stats.open_requests === 0);
 
   const open = state.requests.filter((r) => r.status === 'searching' || r.status === 'found');
-  renderRequests($('#home-requests'), open.slice(0, 5));
+  // اللي رديت عليه (قبلت/رفضت) يتشال من قائمة الطلبات خلاص
+  const notResponded = (r) => r.mine || !r.my_response;
+  renderRequests($('#home-requests'), open.filter(notResponded).slice(0, 5));
 
-  let list = state.requests;
+  let list = state.requests.filter(notResponded);
   if (filter === 'matching') list = list.filter((r) => r.fits_me && (r.status === 'searching' || r.status === 'found'));
   if (filter === 'mine') list = list.filter((r) => r.mine);
   renderRequests($('#requests-list'), list);
@@ -186,11 +191,17 @@ function render() {
     ? `<div class="accepted-box"><strong>انت مسجل كمتبرع ${esc(d.blood_type)}</strong>
        <p>${d.eligible ? 'جاهز تتبرع دلوقتي ❤️' : `تقدر تتبرع تاني من ${esc(d.eligible_from)}`}</p></div>`
     : '';
+  const acceptedMine = state.requests.filter((r) => r.my_response === 'accepted' && (r.status === 'searching' || r.status === 'found'));
+  $('#my-accepted').innerHTML = acceptedMine.length
+    ? '<h3>طلبات قبلتها — كلم أهل الحالة</h3>' + acceptedMine.map(requestCard).join('')
+    : '';
   $('#donor-submit').textContent = d ? 'احفظ تعديلاتي' : 'سجّل كمتبرع';
   $('#donor-delete').classList.toggle('hidden', !d);
   if (d && !render._filled) {
     const f = $('#donor-form');
-    f.name.value = d.name; f.area.value = d.area; f.phone.value = d.phone;
+    f.name.value = d.name; f.phone.value = d.phone;
+    if (AREAS.includes(d.area)) f.area_select.value = d.area;
+    else { f.area_select.value = '__other'; f.area_other.value = d.area; $('#area-other-wrap').classList.remove('hidden'); }
     f.last_donation.value = d.last_donation || '';
     donorBlood = d.blood_type;
     render._filled = true;
@@ -205,6 +216,10 @@ function render() {
     $('#need-compat').textContent = `فصيلة ${needBlood} تستقبل من: ${donors.join('، ')}`;
   } else $('#need-compat').textContent = '';
 
+  const areaSel = $('#area-select');
+  if (!areaSel.options.length) {
+    areaSel.innerHTML = AREAS.map((a) => `<option>${esc(a)}</option>`).join('') + '<option value="__other">منطقة تانية…</option>';
+  }
   const sel = $('#hospital-select');
   if (!sel.options.length) {
     sel.innerHTML = state.hospitals.map((h) => `<option>${esc(h)}</option>`).join('') +
@@ -232,7 +247,7 @@ document.addEventListener('click', async (e) => {
       await api(`/api/requests/${id}/respond`, { action: act });
     else
       await api(`/api/requests/${id}/${act}`, {});
-    toast(act === 'accept' ? 'ربنا يجازيك خير ❤️ رقم أهل الحالة ظهر تحت' : 'تم');
+    toast(act === 'accept' ? 'ربنا يجازيك خير ❤️ رقم أهل الحالة في صفحة ملفي' : 'تم، الطلب اتشال من قائمتك');
     await loadState();
   } catch (err) { toast(err.message); }
 });
@@ -254,7 +269,7 @@ $('#donor-form').addEventListener('submit', async (e) => {
   if (!f.pledge.checked) { err.textContent = 'لازم توافق على تعهد التبرع المجاني'; return; }
   try {
     await api('/api/donor', {
-      name: f.name.value, blood_type: donorBlood, area: f.area.value,
+      name: f.name.value, blood_type: donorBlood, area: f.area_select.value === '__other' ? f.area_other.value : f.area_select.value,
       phone: f.phone.value, last_donation: f.last_donation.value || null,
     });
     render._filled = false;
@@ -372,3 +387,81 @@ if ('serviceWorker' in navigator) {
     }
   });
 }
+
+
+// ---------- تثبيت التطبيق ----------
+let installPrompt = null;
+window.addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); installPrompt = e; });
+$('#install-btn').addEventListener('click', async () => {
+  if (installPrompt) {
+    installPrompt.prompt();
+    const choice = await installPrompt.userChoice.catch(() => null);
+    if (choice && choice.outcome === 'accepted') toast('اتثبت التطبيق ❤️');
+    installPrompt = null;
+  } else if (window.matchMedia('(display-mode: standalone)').matches) {
+    toast('التطبيق متثبت عندك أصلًا ❤️');
+  } else {
+    toast('من قائمة المتصفح (⋮) اختار «تثبيت التطبيق» أو «إضافة إلى الشاشة الرئيسية»');
+  }
+});
+$('#area-select').addEventListener('change', (e) => {
+  $('#area-other-wrap').classList.toggle('hidden', e.target.value !== '__other');
+});
+
+// ---------- الإشعارات (اختيارية) ----------
+const notifyOn = () => localStorage.getItem('blood_notify') === '1';
+function renderNotifyBtn() {
+  $('#notify-btn').textContent = notifyOn() ? 'الإشعارات شغالة ✅ دوس عشان تقفلها' : 'فعّل الإشعارات';
+}
+$('#notify-btn').addEventListener('click', async () => {
+  if (notifyOn()) {
+    localStorage.setItem('blood_notify', '0');
+    renderNotifyBtn();
+    toast('قفلنا الإشعارات، مش هنزعجك');
+    return;
+  }
+  if (!('Notification' in window)) { toast('المتصفح ده مش بيدعم الإشعارات'); return; }
+  const perm = await Notification.requestPermission().catch(() => 'denied');
+  if (perm !== 'granted') { toast('لازم توافق على الإشعارات من المتصفح'); return; }
+  localStorage.setItem('blood_notify', '1');
+  renderNotifyBtn();
+  toast('الإشعارات اتفعلت ❤️ هيجيلك طلب يناسب فصيلتك');
+  subscribePush().catch(() => {});
+});
+renderNotifyBtn();
+
+// اشتراك Push حقيقي (الإشعار يوصل والتطبيق مقفول)
+async function subscribePush() {
+  if (!('serviceWorker' in navigator) || !('PushManager' in window) || !API_BASE) return;
+  const reg = await navigator.serviceWorker.ready;
+  const keyRes = await fetch(API_BASE + '/api/push-key', {
+    headers: { apikey: PUBLISHABLE_KEY, Authorization: `Bearer ${PUBLISHABLE_KEY}` },
+  });
+  if (!keyRes.ok) return;
+  const { public_key } = await keyRes.json();
+  const sub = await reg.pushManager.subscribe({
+    userVisibleOnly: true,
+    applicationServerKey: Uint8Array.from(atob(public_key.replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0)),
+  });
+  await api('/api/push-subscribe', { subscription: sub.toJSON() });
+}
+if (notifyOn()) subscribePush().catch(() => {});
+
+// إشعار محلي لما يظهر طلب جديد يناسب فصيلتي والتطبيق مفتوح
+let seenMatching = null;
+setInterval(() => {
+  if (!state || !notifyOn() || Notification.permission !== 'granted') return;
+  const matching = state.requests.filter((r) =>
+    (r.status === 'searching' || r.status === 'found') && r.fits_me && r.eligible_me && !r.my_response);
+  if (seenMatching) {
+    for (const r of matching) {
+      if (!seenMatching.has(r.id)) {
+        new Notification('محتاجين دم فصيلة ' + r.blood_type, {
+          body: r.hospital + ' — محتاجين ' + r.bags + ' كيس. التبرع مجاني.',
+          icon: '/icon.svg',
+        });
+      }
+    }
+  }
+  seenMatching = new Set(matching.map((r) => r.id));
+}, 5000);
