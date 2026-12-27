@@ -215,3 +215,5 @@ Deno.serve(async (req) => {
     return json(500, { error: 'حصلت مشكلة، جرّب تاني' });
   }
 });
+
+// نشر تلقائي من GitHub
