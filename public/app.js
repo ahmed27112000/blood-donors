@@ -221,6 +221,7 @@ function render() {
     if (AREAS.includes(d.area)) f.area_select.value = d.area;
     else { f.area_select.value = '__other'; f.area_other.value = d.area; $('#area-other-wrap').classList.remove('hidden'); }
     f.last_donation.value = d.last_donation || '';
+    f.pledge.checked = true;
     donorBlood = d.blood_type;
     render._filled = true;
   }
