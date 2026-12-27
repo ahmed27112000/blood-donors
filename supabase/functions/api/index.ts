@@ -210,6 +210,31 @@ Deno.serve(async (req) => {
       const keys = await vapidKeys();
       return json(200, { public_key: keys.publicKey });
     }
+    // نسخة احتياطية يومية مشفرة من برنامج محل الملابس (الكاشير) عند المطوّر.
+    // الحمولة مشفرة عند المحل بكلمة سره، فالسيرفر بيخزنها زي ما هي ومبيفكهاش.
+    if (path === '/shop-backup' && req.method === 'POST') {
+      const body = await req.json().catch(() => ({}));
+      if (!(await verifyPow(body.pow))) return json(400, { error: 'التحقق فشل، جرب تاني' });
+      const shopId = String(body.shop_id || '').trim();
+      const shopName = String(body.shop_name || '').trim().slice(0, 120);
+      const day = String(body.day || '').trim();
+      const payload = String(body.payload || '');
+      if (!/^[A-Za-z0-9-]{8,64}$/.test(shopId)) return json(400, { error: 'معرف المحل مش صحيح' });
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) return json(400, { error: 'التاريخ مش صحيح' });
+      if (!payload || !/^[A-Za-z0-9+/=\s]+$/.test(payload)) return json(400, { error: 'النسخة مش مقروءة' });
+      // حد أقصى 25MB بعد فك base64
+      if (Math.floor(payload.length * 3 / 4) > 25 * 1024 * 1024)
+        return json(413, { error: 'النسخة أكبر من 25 ميجا' });
+      await rest('POST', 'shop_backups', '?on_conflict=shop_id,day', {
+        shop_id: shopId, shop_name: shopName, day, payload,
+      });
+      // نحتفظ بآخر 7 نسخ لكل محل ونمسح الأقدم
+      const rows = await rest('GET', 'shop_backups',
+        `?shop_id=eq.${encodeURIComponent(shopId)}&select=id&order=created_at.desc`);
+      const old = (rows || []).slice(7).map((r: any) => r.id);
+      if (old.length) await rest('DELETE', 'shop_backups', `?id=in.(${old.join(',')})`);
+      return json(200, { ok: true, kept: Math.min((rows || []).length, 7) });
+    }
     if (!token || token.length < 16) return json(400, { error: 'هوية الجهاز ناقصة' });
     const body = req.method === 'POST' ? await req.json().catch(() => ({})) : {};
     const data = await all();

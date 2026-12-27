@@ -68,3 +68,18 @@ create table if not exists public.app_settings (
 alter table public.push_subscriptions enable row level security;
 alter table public.app_settings enable row level security;
 grant all on public.push_subscriptions, public.app_settings to service_role;
+
+-- نسخ احتياطية مشفرة من برنامج محل الملابس (الكاشير) — الحمولة مشفرة عند
+-- المحل بكلمة سره، والجدول بيخزنها base64 زي ما وصلت. آخر 7 نسخ لكل محل.
+create table if not exists public.shop_backups (
+  id uuid primary key default gen_random_uuid(),
+  shop_id text not null check (char_length(shop_id) between 8 and 64),
+  shop_name text not null default '' check (char_length(shop_name) <= 120),
+  day date not null,
+  payload text not null,
+  created_at timestamptz not null default now(),
+  unique (shop_id, day)
+);
+create index if not exists idx_shop_backups_shop on public.shop_backups (shop_id, created_at desc);
+alter table public.shop_backups enable row level security;
+grant all on public.shop_backups to service_role;
