@@ -125,6 +125,37 @@ function shapeState(data: any, ownerHash: string) {
 }
 
 
+// تحقق ضد الروبوتات من غير SMS: المتصفح يحل مسألة حسابية صغيرة (ثانية تقريبًا)
+// قبل التسجيل أو نشر طلب، فالإزعاج الجماعي يبقى مكلف وبطيء.
+async function powSecret() {
+  const rows = await rest('GET', 'app_settings', '?key=eq.pow_secret&select=value');
+  if (rows && rows[0]) return rows[0].value.secret;
+  const secret = [...crypto.getRandomValues(new Uint8Array(32))].map((b) => b.toString(16).padStart(2, '0')).join('');
+  await rest('POST', 'app_settings', '?on_conflict=key', { key: 'pow_secret', value: { secret } });
+  return secret;
+}
+async function hmacHex(secret: string, msg: string) {
+  const key = await crypto.subtle.importKey('raw', new TextEncoder().encode(secret), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+  const sig = await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(msg));
+  return [...new Uint8Array(sig)].map((b) => b.toString(16).padStart(2, '0')).join('');
+}
+const POW_DIFFICULTY = 18;
+async function makeChallenge() {
+  const challenge = [...crypto.getRandomValues(new Uint8Array(16))].map((b) => b.toString(16).padStart(2, '0')).join('');
+  const expires = Date.now() + 5 * 60_000;
+  const signature = await hmacHex(await powSecret(), challenge + '.' + expires);
+  return { challenge, expires, difficulty: POW_DIFFICULTY, signature };
+}
+async function verifyPow(pow: any) {
+  if (!pow || !pow.challenge || !pow.nonce || !pow.signature || !pow.expires) return false;
+  if (Date.now() > Number(pow.expires)) return false;
+  const expected = await hmacHex(await powSecret(), pow.challenge + '.' + pow.expires);
+  if (expected !== pow.signature) return false;
+  const hash = await sha256(pow.challenge + ':' + pow.nonce);
+  const bits = parseInt(hash.slice(0, 8), 16);
+  return bits < 2 ** (32 - POW_DIFFICULTY);
+}
+
 async function vapidKeys() {
   const rows = await rest('GET', 'app_settings', '?key=eq.vapid&select=value');
   if (rows && rows[0]) return rows[0].value;
@@ -174,6 +205,7 @@ Deno.serve(async (req) => {
   const ownerHash = token ? await sha256(token) : '';
   try {
     if (path === '/state' && req.method === 'GET') return json(200, shapeState(await all(), ownerHash));
+    if (path === '/challenge' && req.method === 'GET') return json(200, await makeChallenge());
     if (path === '/push-key' && req.method === 'GET') {
       const keys = await vapidKeys();
       return json(200, { public_key: keys.publicKey });
@@ -183,6 +215,7 @@ Deno.serve(async (req) => {
     const data = await all();
 
     if (path === '/donor' && req.method === 'POST') {
+      if (!(await verifyPow(body.pow))) return json(400, { error: 'التحقق فشل، حدّث الصفحة وجرب تاني' });
       const name = String(body.name || '').trim();
       const area = String(body.area || '').trim();
       const phone = cleanPhone(body.phone);
@@ -216,6 +249,7 @@ Deno.serve(async (req) => {
       return json(200, { ok: true });
     }
     if (path === '/requests' && req.method === 'POST') {
+      if (!(await verifyPow(body.pow))) return json(400, { error: 'التحقق فشل، حدّث الصفحة وجرب تاني' });
       const hospital = String(body.hospital || '').trim();
       const phone = cleanPhone(body.contact_phone);
       const bags = Number(body.bags);

@@ -1,7 +1,7 @@
 // متبرعين بالدم — Service Worker
 // غيّر رقم النسخة مع كل تحديث تنشره، والبرنامج هيشوف التحديث لوحده
 // ويظهر للمستخدم نافذة «في تحديث جديد».
-const VERSION = '1.1.0';
+const VERSION = '1.2.0';
 const CACHE = `blood-donors-${VERSION}`;
 const CORE = ['/', '/index.html', '/style.css', '/app.js', '/manifest.webmanifest', '/icon.svg'];
 

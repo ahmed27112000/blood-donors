@@ -1,5 +1,5 @@
 // متبرعين بالدم — واجهة عربية RTL
-const APP_VERSION = '1.1.0';
+const APP_VERSION = '1.2.0';
 window.APP_VERSION = APP_VERSION;
 {
   const el = document.getElementById('app-version');
@@ -65,6 +65,24 @@ async function api(path, body) {
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(data.error || 'حصلت مشكلة، جرّب تاني');
   return data;
+}
+
+// حل تحدي التحقق ضد الروبوتات قبل التسجيل/نشر طلب
+async function solvePow() {
+  if (!API_BASE) return null;
+  const res = await fetch(API_BASE + '/api/challenge', {
+    headers: { apikey: PUBLISHABLE_KEY, Authorization: `Bearer ${PUBLISHABLE_KEY}` },
+  });
+  if (!res.ok) throw new Error('التحقق مش متاح دلوقتي، جرب تاني');
+  const { challenge, expires, difficulty, signature } = await res.json();
+  const target = 2 ** (32 - difficulty);
+  const enc = new TextEncoder();
+  for (let nonce = 0; ; nonce++) {
+    const buf = await crypto.subtle.digest('SHA-256', enc.encode(challenge + ':' + nonce));
+    const view = new DataView(buf);
+    if (view.getUint32(0) < target) return { challenge, expires, signature, nonce: String(nonce) };
+    if (nonce % 2000 === 1999) await new Promise((r) => setTimeout(r, 0));
+  }
 }
 
 async function loadState(announce = false) {
@@ -269,6 +287,7 @@ $('#donor-form').addEventListener('submit', async (e) => {
   if (!f.pledge.checked) { err.textContent = 'لازم توافق على تعهد التبرع المجاني'; return; }
   try {
     await api('/api/donor', {
+      pow: await solvePow(),
       name: f.name.value, blood_type: donorBlood, area: f.area_select.value === '__other' ? f.area_other.value : f.area_select.value,
       phone: f.phone.value, last_donation: f.last_donation.value || null,
     });
@@ -304,6 +323,7 @@ $('#need-form').addEventListener('submit', async (e) => {
   const hospital = f.hospital.value === '__other' ? f.hospital_other.value : f.hospital.value;
   try {
     await api('/api/requests', {
+      pow: await solvePow(),
       blood_type: needBlood, hospital, bags, contact_phone: f.contact_phone.value,
     });
     toast('اتنشر الطلب، ربنا يشفي مريضكم');
