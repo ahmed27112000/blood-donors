@@ -1,5 +1,5 @@
 // متبرعين بالدم — واجهة عربية RTL
-const APP_VERSION = '1.2.0';
+const APP_VERSION = '1.3.0';
 window.APP_VERSION = APP_VERSION;
 {
   const el = document.getElementById('app-version');
@@ -190,8 +190,10 @@ function render() {
   $('#stat-donors').textContent = state.stats.donors;
   $('#stat-open').textContent = state.stats.open_requests;
   const badge = $('#open-badge');
-  badge.textContent = state.stats.open_requests;
-  badge.classList.toggle('hidden', state.stats.open_requests === 0);
+  const unresponded = state.requests.filter((r) =>
+    (r.status === 'searching' || r.status === 'found') && !r.mine && !r.my_response).length;
+  badge.textContent = unresponded;
+  badge.classList.toggle('hidden', unresponded === 0);
 
   const open = state.requests.filter((r) => r.status === 'searching' || r.status === 'found');
   // اللي رديت عليه (قبلت/رفضت) يتشال من قائمة الطلبات خلاص
@@ -207,7 +209,8 @@ function render() {
   const d = state.my_donor;
   $('#donor-status').innerHTML = d
     ? `<div class="accepted-box"><strong>انت مسجل كمتبرع ${esc(d.blood_type)}</strong>
-       <p>${d.eligible ? 'جاهز تتبرع دلوقتي ❤️' : `تقدر تتبرع تاني من ${esc(d.eligible_from)}`}</p></div>`
+       <p>${d.eligible ? 'جاهز تتبرع دلوقتي ❤️' : `تقدر تتبرع تاني من ${esc(d.eligible_from)}`}</p>
+       <button class="btn btn-green" id="donated-today">اتبرعت النهارده، حدّث تاريخي</button></div>`
     : '';
   const acceptedMine = state.requests.filter((r) => r.my_response === 'accepted' && (r.status === 'searching' || r.status === 'found'));
   $('#my-accepted').innerHTML = acceptedMine.length
@@ -248,6 +251,20 @@ function render() {
 
 // ---------- إجراءات الطلبات ----------
 document.addEventListener('click', async (e) => {
+  if (e.target.id === 'donated-today') {
+    if (!confirm('اتبرعت النهارده فعلًا؟ هنحدّث تاريخ آخر تبرع لالنهارده.')) return;
+    try {
+      const d = state.my_donor;
+      await api('/api/donor', {
+        pow: await solvePow(), name: d.name, blood_type: d.blood_type, area: d.area,
+        phone: d.phone, last_donation: new Date().toISOString().slice(0, 10),
+      });
+      render._filled = false;
+      toast('ربنا يجازيك خير ❤️ تاريخك اتحدّث، تقدر تتبرع تاني بعد 3 شهور');
+      await loadState();
+    } catch (err) { toast(err.message); }
+    return;
+  }
   const btn = e.target.closest('[data-act]');
   if (!btn) return;
   const { act, id } = btn.dataset;
@@ -412,6 +429,10 @@ if ('serviceWorker' in navigator) {
 
 // ---------- تثبيت التطبيق ----------
 let installPrompt = null;
+if (window.matchMedia('(display-mode: standalone)').matches || navigator.standalone) {
+  $('#install-btn').classList.add('hidden');
+}
+window.addEventListener('appinstalled', () => $('#install-btn').classList.add('hidden'));
 window.addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); installPrompt = e; });
 $('#install-btn').addEventListener('click', async () => {
   if (installPrompt) {

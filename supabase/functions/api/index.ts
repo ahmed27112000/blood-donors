@@ -284,6 +284,15 @@ Deno.serve(async (req) => {
         await rest('PATCH', 'requests', `?id=eq.${id}`, {
           status: action === 'complete' ? 'completed' : 'cancelled', updated_at: nowISO(),
         });
+        if (action === 'complete') {
+          // اللي قبلوا واتبرعوا فعلًا: تاريخ آخر تبرع يبقى النهارده تلقائيًا
+          const acceptedIds = data.responses
+            .filter((x: any) => x.request_id === id && x.status === 'accepted')
+            .map((x: any) => x.donor_id);
+          const today = new Date().toISOString().slice(0, 10);
+          await Promise.allSettled(acceptedIds.map((donorId: string) =>
+            rest('PATCH', 'donors', `?id=eq.${donorId}`, { last_donation: today, updated_at: nowISO() })));
+        }
         return json(200, { ok: true });
       }
       const donor = data.donors.find((d: any) => d.owner_token_hash === ownerHash);
