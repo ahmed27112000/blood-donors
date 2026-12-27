@@ -42,10 +42,21 @@ function toast(msg) {
   setTimeout(() => t.classList.add('hidden'), 4200);
 }
 
+// في الإنتاج الـ API شغال على Supabase Edge Functions (المفتاح العام بس، مش سري)
+// وفي الاختبار المحلي بيشتغل على نفس السيرفر.
+const API_BASE = ['localhost', '127.0.0.1'].includes(location.hostname)
+  ? ''
+  : 'https://plnaesigeehiwzzutwjm.supabase.co/functions/v1';
+const PUBLISHABLE_KEY = 'sb_publishable_5K4cs1S2XNhDGLj3ELS3Hw_1fM8Pum_';
+
 async function api(path, body) {
-  const res = await fetch(path, {
+  const res = await fetch(API_BASE + path, {
     method: body ? 'POST' : 'GET',
-    headers: { 'Content-Type': 'application/json', 'x-device-token': deviceToken() },
+    headers: {
+      'Content-Type': 'application/json',
+      'x-device-token': deviceToken(),
+      ...(API_BASE ? { apikey: PUBLISHABLE_KEY, Authorization: `Bearer ${PUBLISHABLE_KEY}` } : {}),
+    },
     body: body ? JSON.stringify(body) : undefined,
   });
   const data = await res.json().catch(() => ({}));

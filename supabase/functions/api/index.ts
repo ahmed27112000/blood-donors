@@ -1,0 +1,217 @@
+// متبرعين بالدم — API على Supabase Edge Functions
+// بيشتغل جوه Supabase نفسه، فبيستخدم مفتاح الخدمة من بيئة Supabase تلقائيًا
+// ومفيش أي مفتاح سري بيتنقل أو يتحط في أي مكان تاني.
+const SUPABASE_URL = Deno.env.get('SUPABASE_URL')!;
+const SERVICE_KEY = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
+
+const BLOOD_TYPES = ['O-', 'O+', 'A-', 'A+', 'B-', 'B+', 'AB-', 'AB+'];
+const CAN_DONATE_TO: Record<string, string[]> = {
+  'O-': ['O-', 'O+', 'A-', 'A+', 'B-', 'B+', 'AB-', 'AB+'],
+  'O+': ['O+', 'A+', 'B+', 'AB+'],
+  'A-': ['A-', 'A+', 'AB-', 'AB+'],
+  'A+': ['A+', 'AB+'],
+  'B-': ['B-', 'B+', 'AB-', 'AB+'],
+  'B+': ['B+', 'AB+'],
+  'AB-': ['AB-', 'AB+'],
+  'AB+': ['AB+'],
+};
+const HOSPITALS = [
+  'مستشفى جامعة المنصورة', 'مستشفى الطوارئ بجامعة المنصورة', 'مستشفى الباطنة التخصصي',
+  'مستشفى المنصورة العام الجديد', 'مستشفى المنصورة الدولي', 'مستشفى المنصورة التخصصي',
+  'مستشفى الأطفال الجامعي', 'مركز الأورام جامعة المنصورة', 'مستشفى الحميات بالمنصورة',
+  'مستشفى الصدر بالمنصورة', 'مستشفى السلام الدولي', 'مستشفى الدلتا', 'مستشفى الحكمة', 'مستشفى الخير',
+];
+const ELIGIBLE_DAYS = 90;
+
+const CORS = {
+  'Access-Control-Allow-Origin': '*',
+  'Access-Control-Allow-Headers': 'authorization, apikey, content-type, x-device-token',
+  'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
+};
+const json = (code: number, obj: unknown) =>
+  new Response(JSON.stringify(obj), { status: code, headers: { ...CORS, 'Content-Type': 'application/json; charset=utf-8' } });
+
+async function sha256(s: string) {
+  const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(s));
+  return [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, '0')).join('');
+}
+const isEligible = (d: any) =>
+  !d.last_donation || Date.now() - new Date(d.last_donation + 'T00:00:00').getTime() >= ELIGIBLE_DAYS * 864e5;
+const eligibleFrom = (d: any) => {
+  if (!d.last_donation) return null;
+  const t = new Date(d.last_donation + 'T00:00:00');
+  t.setDate(t.getDate() + ELIGIBLE_DAYS);
+  return t.toISOString().slice(0, 10);
+};
+const cleanPhone = (p: unknown) => String(p || '').replace(/[\s-]/g, '');
+const validPhone = (p: string) => /^01[0125]\d{8}$/.test(p);
+const nowISO = () => new Date().toISOString();
+
+async function rest(method: string, table: string, query = '', body?: unknown) {
+  const res = await fetch(`${SUPABASE_URL}/rest/v1/${table}${query}`, {
+    method,
+    headers: {
+      apikey: SERVICE_KEY,
+      Authorization: `Bearer ${SERVICE_KEY}`,
+      'Content-Type': 'application/json',
+      Prefer: 'return=representation',
+    },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  if (!res.ok) throw new Error(`Supabase ${method} ${table}: ${res.status} ${await res.text()}`);
+  const text = await res.text();
+  return text ? JSON.parse(text) : null;
+}
+async function all() {
+  const [donors, requests, responses] = await Promise.all([
+    rest('GET', 'donors', '?select=*'),
+    rest('GET', 'requests', '?select=*&order=created_at.desc'),
+    rest('GET', 'responses', '?select=*'),
+  ]);
+  return { donors, requests, responses };
+}
+
+function shapeState(data: any, ownerHash: string) {
+  const myDonor = data.donors.find((d: any) => d.owner_token_hash === ownerHash) || null;
+  const donorById = new Map(data.donors.map((d: any) => [d.id, d]));
+  const requests = data.requests
+    .slice()
+    .sort((a: any, b: any) => +new Date(b.created_at) - +new Date(a.created_at))
+    .map((r: any) => {
+      const responses = data.responses.filter((x: any) => x.request_id === r.id);
+      const accepted = responses.filter((x: any) => x.status === 'accepted');
+      const mine = r.owner_token_hash === ownerHash;
+      const myResponse = myDonor ? responses.find((x: any) => x.donor_id === myDonor.id) : null;
+      const iAccepted = myResponse?.status === 'accepted';
+      const matchingDonors = data.donors.filter(
+        (d: any) => d.owner_token_hash !== r.owner_token_hash &&
+          CAN_DONATE_TO[d.blood_type]?.includes(r.blood_type) && isEligible(d),
+      ).length;
+      const canDonate = myDonor ? CAN_DONATE_TO[myDonor.blood_type]?.includes(r.blood_type) : false;
+      return {
+        id: r.id, blood_type: r.blood_type, hospital: r.hospital, bags: r.bags,
+        status: r.status, created_at: r.created_at,
+        accepted_count: accepted.length, matching_donors: matchingDonors, mine,
+        my_response: myResponse ? myResponse.status : null,
+        fits_me: Boolean(myDonor && canDonate && !mine),
+        eligible_me: myDonor ? isEligible(myDonor) : false,
+        eligible_from: myDonor && canDonate && !isEligible(myDonor) ? eligibleFrom(myDonor) : null,
+        contact_phone: iAccepted ? r.contact_phone : null,
+        accepted_donors: mine
+          ? accepted.map((x: any) => {
+              const d: any = donorById.get(x.donor_id);
+              return d ? { name: d.name, blood_type: d.blood_type, area: d.area, phone: d.phone } : null;
+            }).filter(Boolean)
+          : [],
+      };
+    });
+  return {
+    mode: 'supabase',
+    stats: {
+      donors: data.donors.length,
+      open_requests: data.requests.filter((r: any) => r.status === 'searching' || r.status === 'found').length,
+    },
+    hospitals: HOSPITALS, blood_types: BLOOD_TYPES, can_donate_to: CAN_DONATE_TO,
+    my_donor: myDonor
+      ? { name: myDonor.name, blood_type: myDonor.blood_type, area: myDonor.area, phone: myDonor.phone,
+          last_donation: myDonor.last_donation, eligible: isEligible(myDonor), eligible_from: eligibleFrom(myDonor) }
+      : null,
+    requests,
+  };
+}
+
+Deno.serve(async (req) => {
+  if (req.method === 'OPTIONS') return new Response('ok', { headers: CORS });
+  const url = new URL(req.url);
+  const path = url.pathname.replace(/^.*\/api/, '') || '/';
+  const token = req.headers.get('x-device-token') || '';
+  const ownerHash = token ? await sha256(token) : '';
+  try {
+    if (path === '/state' && req.method === 'GET') return json(200, shapeState(await all(), ownerHash));
+    if (!token || token.length < 16) return json(400, { error: 'هوية الجهاز ناقصة' });
+    const body = req.method === 'POST' ? await req.json().catch(() => ({})) : {};
+    const data = await all();
+
+    if (path === '/donor' && req.method === 'POST') {
+      const name = String(body.name || '').trim();
+      const area = String(body.area || '').trim();
+      const phone = cleanPhone(body.phone);
+      if (name.length < 2) return json(400, { error: 'اكتب اسمك' });
+      if (!BLOOD_TYPES.includes(body.blood_type)) return json(400, { error: 'اختار فصيلة الدم' });
+      if (area.length < 2) return json(400, { error: 'اكتب المدينة أو الحي' });
+      if (!validPhone(phone)) return json(400, { error: 'رقم الموبايل مش صحيح' });
+      const last = body.last_donation || null;
+      if (last && (!/^\d{4}-\d{2}-\d{2}$/.test(last) || new Date(last) > new Date()))
+        return json(400, { error: 'تاريخ آخر تبرع مش صحيح' });
+      await rest('POST', 'donors', '?on_conflict=owner_token_hash', {
+        owner_token_hash: ownerHash, name, blood_type: body.blood_type, area, phone,
+        last_donation: last, updated_at: nowISO(),
+      });
+      return json(200, { ok: true });
+    }
+    if (path === '/donor/delete' && req.method === 'POST') {
+      await rest('DELETE', 'donors', `?owner_token_hash=eq.${ownerHash}`);
+      return json(200, { ok: true });
+    }
+    if (path === '/requests' && req.method === 'POST') {
+      const hospital = String(body.hospital || '').trim();
+      const phone = cleanPhone(body.contact_phone);
+      const bags = Number(body.bags);
+      if (!BLOOD_TYPES.includes(body.blood_type)) return json(400, { error: 'اختار فصيلة الدم' });
+      if (hospital.length < 2) return json(400, { error: 'اختار المستشفى أو اكتب المكان' });
+      if (!Number.isInteger(bags) || bags < 1 || bags > 20) return json(400, { error: 'عدد الأكياس من 1 لـ 20' });
+      if (!validPhone(phone)) return json(400, { error: 'رقم التواصل مش صحيح' });
+      const openMine = data.requests.filter(
+        (r: any) => r.owner_token_hash === ownerHash && (r.status === 'searching' || r.status === 'found'),
+      ).length;
+      if (openMine >= 3) return json(400, { error: 'عندك 3 طلبات مفتوحة، كمّل أو الغي واحد الأول' });
+      const rows = await rest('POST', 'requests', '', {
+        owner_token_hash: ownerHash, blood_type: body.blood_type, hospital, bags,
+        contact_phone: phone, status: 'searching',
+      });
+      return json(200, { ok: true, id: rows[0].id });
+    }
+    const m = path.match(/^\/requests\/([\w-]+)\/(respond|complete|cancel)$/);
+    if (m && req.method === 'POST') {
+      const [, id, action] = m;
+      const request = data.requests.find((r: any) => r.id === id);
+      if (!request) return json(404, { error: 'الطلب مش موجود' });
+      if (action === 'complete' || action === 'cancel') {
+        if (request.owner_token_hash !== ownerHash) return json(403, { error: 'ده مش طلبك' });
+        if (request.status === 'completed' || request.status === 'cancelled')
+          return json(400, { error: 'الطلب مقفول أصلًا' });
+        await rest('PATCH', 'requests', `?id=eq.${id}`, {
+          status: action === 'complete' ? 'completed' : 'cancelled', updated_at: nowISO(),
+        });
+        return json(200, { ok: true });
+      }
+      const donor = data.donors.find((d: any) => d.owner_token_hash === ownerHash);
+      if (!donor) return json(400, { error: 'سجّل كمتبرع الأول' });
+      if (request.owner_token_hash === ownerHash) return json(400, { error: 'ده طلبك انت' });
+      if (request.status !== 'searching' && request.status !== 'found') return json(400, { error: 'الطلب مقفول' });
+      const act = body.action;
+      if (!['accept', 'decline', 'withdraw'].includes(act)) return json(400, { error: 'إجراء مش معروف' });
+      if (act === 'accept') {
+        if (!CAN_DONATE_TO[donor.blood_type]?.includes(request.blood_type))
+          return json(400, { error: 'فصيلتك مش مناسبة للطلب ده' });
+        if (!isEligible(donor))
+          return json(400, { error: `لسه ماعدّاش 3 شهور على آخر تبرع، تقدر تتبرع من ${eligibleFrom(donor)}` });
+      }
+      await rest('POST', 'responses', '?on_conflict=request_id,donor_id', {
+        request_id: id, donor_id: donor.id,
+        status: act === 'accept' ? 'accepted' : act === 'decline' ? 'declined' : 'withdrawn',
+        updated_at: nowISO(),
+      });
+      const fresh = await all();
+      const accepted = fresh.responses.filter((x: any) => x.request_id === id && x.status === 'accepted').length;
+      await rest('PATCH', 'requests', `?id=eq.${id}`, {
+        status: accepted > 0 ? 'found' : 'searching', updated_at: nowISO(),
+      });
+      return json(200, { ok: true });
+    }
+    return json(404, { error: 'مش موجود' });
+  } catch (e) {
+    console.error(e);
+    return json(500, { error: 'حصلت مشكلة، جرّب تاني' });
+  }
+});

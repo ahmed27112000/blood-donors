@@ -1,5 +1,4 @@
-# Render Blueprint — متبرعين بالدم
-# في Render: New > Blueprint واختار الريبو، أو اعمل Web Service يدوي بنفس الإعدادات.
+# Render Blueprint — متبرعين بالدم (واجهة بس، الـ API على Supabase)
 services:
   - type: web
     name: blood-donors
@@ -11,8 +10,3 @@ services:
     envVars:
       - key: NODE_VERSION
         value: "20"
-      # املأ دول من لوحة Render (Environment) — متكتبش أي مفاتيح هنا في الكود
-      - key: SUPABASE_URL
-        sync: false
-      - key: SUPABASE_SERVICE_ROLE_KEY
-        sync: false
