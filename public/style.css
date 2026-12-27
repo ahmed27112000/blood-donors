@@ -88,3 +88,5 @@ legend{font-weight:800;margin-bottom:8px}
 .modal p{color:var(--muted)}
 .modal .actions{flex-direction:column}
 @media (max-width:480px){html{font-size:18px}.blood-grid{grid-template-columns:repeat(4,1fr)}h1{font-size:1.8rem}}
+.credit{text-align:center;color:var(--muted);font-size:1rem;padding:28px 0 8px}
+.credit strong{color:var(--green-dark)}
