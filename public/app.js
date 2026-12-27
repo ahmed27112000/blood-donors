@@ -1,5 +1,5 @@
 // متبرعين بالدم — واجهة عربية RTL
-const APP_VERSION = '1.3.0';
+const APP_VERSION = '1.3.1';
 window.APP_VERSION = APP_VERSION;
 {
   const el = document.getElementById('app-version');
@@ -442,6 +442,8 @@ $('#install-btn').addEventListener('click', async () => {
     installPrompt = null;
   } else if (window.matchMedia('(display-mode: standalone)').matches) {
     toast('التطبيق متثبت عندك أصلًا ❤️');
+  } else if (/iphone|ipad|ipod/i.test(navigator.userAgent)) {
+    alert('عشان تثبت التطبيق على الآيفون:\n\n١- دوس زر المشاركة تحت في سفاري (المربع اللي طالع منه سهم)\n٢- انزل واختار «إضافة إلى الشاشة الرئيسية»\n٣- دوس «إضافة»\n\nهيظهر التطبيق على شاشتك زي أي تطبيق.');
   } else {
     toast('من قائمة المتصفح (⋮) اختار «تثبيت التطبيق» أو «إضافة إلى الشاشة الرئيسية»');
   }
