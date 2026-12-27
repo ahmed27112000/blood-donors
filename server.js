@@ -353,6 +353,10 @@ const server = http.createServer(async (req, res) => {
       const noCache = url.pathname === '/sw.js' || url.pathname === '/' || url.pathname.endsWith('.html');
       res.writeHead(200, {
         'Content-Type': MIME[path.extname(filePath)] || 'application/octet-stream',
+        'X-Content-Type-Options': 'nosniff',
+        'X-Frame-Options': 'DENY',
+        'Referrer-Policy': 'no-referrer',
+        'Permissions-Policy': 'camera=(), microphone=(), geolocation=()',
         ...(noCache ? { 'Cache-Control': 'no-cache, no-store, must-revalidate' } : {}),
       });
       res.end(content);

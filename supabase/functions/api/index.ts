@@ -25,8 +25,9 @@ const HOSPITALS = [
 ];
 const ELIGIBLE_DAYS = 90;
 
-const CORS = {
-  'Access-Control-Allow-Origin': '*',
+const ALLOWED_ORIGINS = ['https://blood-donors-ph40.onrender.com', 'http://localhost:3000', 'http://127.0.0.1:3000'];
+let CORS: Record<string, string> = {
+  'Access-Control-Allow-Origin': ALLOWED_ORIGINS[0],
   'Access-Control-Allow-Headers': 'authorization, apikey, content-type, x-device-token',
   'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
 };
@@ -77,6 +78,7 @@ function shapeState(data: any, ownerHash: string) {
   const myDonor = data.donors.find((d: any) => d.owner_token_hash === ownerHash) || null;
   const donorById = new Map(data.donors.map((d: any) => [d.id, d]));
   const requests = data.requests
+    .filter((r: any) => r.status === 'searching' || r.status === 'found' || r.owner_token_hash === ownerHash)
     .slice()
     .sort((a: any, b: any) => +new Date(b.created_at) - +new Date(a.created_at))
     .map((r: any) => {
@@ -150,8 +152,22 @@ async function notifyMatchingDonors(request: any, data: any) {
   } catch (e) { console.error('push failed', e); }
 }
 
+// حد بسيط ضد الإزعاج: عدد الطلبات من نفس العنوان في الدقيقة
+const hits = new Map<string, number[]>();
+function rateLimited(req: Request) {
+  const ip = (req.headers.get('x-forwarded-for') || 'unknown').split(',')[0].trim();
+  const now = Date.now();
+  const list = (hits.get(ip) || []).filter((t) => now - t < 60_000);
+  list.push(now);
+  hits.set(ip, list);
+  return list.length > 120;
+}
+
 Deno.serve(async (req) => {
+  const origin = req.headers.get('origin') || '';
+  CORS = { ...CORS, 'Access-Control-Allow-Origin': ALLOWED_ORIGINS.includes(origin) ? origin : ALLOWED_ORIGINS[0] };
   if (req.method === 'OPTIONS') return new Response('ok', { headers: CORS });
+  if (rateLimited(req)) return json(429, { error: 'طلبات كتير بسرعة، استنى دقيقة وجرب تاني' });
   const url = new URL(req.url);
   const path = url.pathname.replace(/^.*\/api/, '') || '/';
   const token = req.headers.get('x-device-token') || '';
@@ -170,13 +186,15 @@ Deno.serve(async (req) => {
       const name = String(body.name || '').trim();
       const area = String(body.area || '').trim();
       const phone = cleanPhone(body.phone);
-      if (name.length < 2) return json(400, { error: 'اكتب اسمك' });
+      if (name.length < 2 || name.length > 80) return json(400, { error: 'اكتب اسمك' });
       if (!BLOOD_TYPES.includes(body.blood_type)) return json(400, { error: 'اختار فصيلة الدم' });
-      if (area.length < 2) return json(400, { error: 'اكتب المدينة أو الحي' });
+      if (area.length < 2 || area.length > 120) return json(400, { error: 'اكتب المدينة أو الحي' });
       if (!validPhone(phone)) return json(400, { error: 'رقم الموبايل مش صحيح' });
       const last = body.last_donation || null;
       if (last && (!/^\d{4}-\d{2}-\d{2}$/.test(last) || new Date(last) > new Date()))
         return json(400, { error: 'تاريخ آخر تبرع مش صحيح' });
+      const samePhone = data.donors.filter((d: any) => d.phone === phone && d.owner_token_hash !== ownerHash).length;
+      if (samePhone >= 2) return json(400, { error: 'الرقم ده مسجل قبل كده' });
       await rest('POST', 'donors', '?on_conflict=owner_token_hash', {
         owner_token_hash: ownerHash, name, blood_type: body.blood_type, area, phone,
         last_donation: last, updated_at: nowISO(),
@@ -184,6 +202,8 @@ Deno.serve(async (req) => {
       return json(200, { ok: true });
     }
     if (path === '/push-subscribe' && req.method === 'POST') {
+      if (!data.donors.some((d: any) => d.owner_token_hash === ownerHash))
+        return json(400, { error: 'سجّل كمتبرع الأول' });
       const sub = body.subscription;
       if (!sub || !sub.endpoint) return json(400, { error: 'اشتراك مش صحيح' });
       await rest('POST', 'push_subscriptions', '?on_conflict=endpoint', {
@@ -200,13 +220,17 @@ Deno.serve(async (req) => {
       const phone = cleanPhone(body.contact_phone);
       const bags = Number(body.bags);
       if (!BLOOD_TYPES.includes(body.blood_type)) return json(400, { error: 'اختار فصيلة الدم' });
-      if (hospital.length < 2) return json(400, { error: 'اختار المستشفى أو اكتب المكان' });
+      if (hospital.length < 2 || hospital.length > 160) return json(400, { error: 'اختار المستشفى أو اكتب المكان' });
       if (!Number.isInteger(bags) || bags < 1 || bags > 20) return json(400, { error: 'عدد الأكياس من 1 لـ 20' });
       if (!validPhone(phone)) return json(400, { error: 'رقم التواصل مش صحيح' });
       const openMine = data.requests.filter(
         (r: any) => r.owner_token_hash === ownerHash && (r.status === 'searching' || r.status === 'found'),
       ).length;
       if (openMine >= 3) return json(400, { error: 'عندك 3 طلبات مفتوحة، كمّل أو الغي واحد الأول' });
+      const openSamePhone = data.requests.filter(
+        (r: any) => r.contact_phone === phone && (r.status === 'searching' || r.status === 'found'),
+      ).length;
+      if (openSamePhone >= 3) return json(400, { error: 'الرقم ده عنده طلبات مفتوحة كتير' });
       const rows = await rest('POST', 'requests', '', {
         owner_token_hash: ownerHash, blood_type: body.blood_type, hospital, bags,
         contact_phone: phone, status: 'searching',
