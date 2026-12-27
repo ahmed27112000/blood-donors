@@ -1,0 +1,363 @@
+// متبرعين بالدم — واجهة عربية RTL
+const APP_VERSION = '1.0.0';
+window.APP_VERSION = APP_VERSION;
+{
+  const el = document.getElementById('app-version');
+  if (el) el.textContent = APP_VERSION;
+}
+
+function deviceToken() {
+  try {
+    let t = localStorage.getItem('blood_device_token');
+    if (!t) {
+      t = (crypto.randomUUID ? crypto.randomUUID() : Math.random().toString(36).slice(2)) +
+          Math.random().toString(36).slice(2);
+      localStorage.setItem('blood_device_token', t);
+    }
+    return t;
+  } catch {
+    // متصفح بيمنع التخزين: هوية مؤقتة لحد ما الصفحة تتقفل
+    if (!window.__tmpToken) window.__tmpToken = Math.random().toString(36).slice(2) + Date.now().toString(36);
+    return window.__tmpToken;
+  }
+}
+
+let state = null;
+let filter = 'all';
+let donorBlood = null;
+let needBlood = null;
+let bags = 1;
+let knownAccepted = new Map(); // requestId -> accepted_count (لتنبيه القبول الجديد)
+
+const $ = (s) => document.querySelector(s);
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const waPhone = (p) => '20' + String(p).replace(/\D/g, '').replace(/^0/, '');
+const waLink = (phone, text) => `https://api.whatsapp.com/send?phone=${waPhone(phone)}&text=${encodeURIComponent(text)}`;
+const waShare = (text) => `https://api.whatsapp.com/send?text=${encodeURIComponent(text)}`;
+
+function toast(msg) {
+  const t = $('#toast');
+  t.textContent = msg;
+  t.classList.remove('hidden');
+  setTimeout(() => t.classList.add('hidden'), 4200);
+}
+
+async function api(path, body) {
+  const res = await fetch(path, {
+    method: body ? 'POST' : 'GET',
+    headers: { 'Content-Type': 'application/json', 'x-device-token': deviceToken() },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || 'حصلت مشكلة، جرّب تاني');
+  return data;
+}
+
+async function loadState(announce = false) {
+  const prev = knownAccepted;
+  state = await api('/api/state');
+  // تنبيه لو متبرع جديد قبل طلب من طلباتي
+  for (const r of state.requests) {
+    if (r.mine && prev.has(r.id) && r.accepted_count > prev.get(r.id)) {
+      toast('🎉 متبرع قبل طلبك! رقمه ظهر في كارت الطلب');
+    }
+    knownAccepted.set(r.id, r.accepted_count);
+  }
+  render();
+  if (announce) toast('اتحدّثت البيانات');
+}
+
+// ---------- التنقل بين الصفحات ----------
+function go(page) {
+  document.querySelectorAll('.page').forEach((p) => p.classList.add('hidden'));
+  $('#page-' + page).classList.remove('hidden');
+  document.querySelectorAll('.bottom-nav button').forEach((b) =>
+    b.classList.toggle('active', b.dataset.go === page));
+  window.scrollTo({ top: 0 });
+}
+document.querySelectorAll('[data-go]').forEach((b) => b.addEventListener('click', () => go(b.dataset.go)));
+
+// ---------- كروت الطلبات ----------
+const STATUS_AR = { searching: 'جاري البحث', found: 'تم العثور على متبرع', completed: 'اكتمل', cancelled: 'اتلغى' };
+
+function requestText(r) {
+  return `محتاجين دم فصيلة ${r.blood_type}\nالمستشفى: ${r.hospital}\nعدد الأكياس: ${r.bags}\nالتبرع مجاني تمامًا، جزاكم الله خيرًا.`;
+}
+
+function requestCard(r) {
+  const open = r.status === 'searching' || r.status === 'found';
+  const pct = Math.min(100, Math.round((r.accepted_count / r.bags) * 100));
+  let actions = '';
+  if (open && !r.mine && state.my_donor && r.fits_me && r.eligible_me && r.my_response !== 'accepted') {
+    actions += `<button class="btn btn-green" data-act="accept" data-id="${r.id}">أقدر أتبرع</button>`;
+    if (r.my_response !== 'declined')
+      actions += `<button class="btn btn-ghost" data-act="decline" data-id="${r.id}">مش هقدر</button>`;
+  }
+  if (open && r.my_response === 'accepted') {
+    actions += `<button class="btn btn-ghost" data-act="withdraw" data-id="${r.id}">اعتذر عن التبرع</button>`;
+  }
+  if (open && r.mine) {
+    actions += `<button class="btn btn-green" data-act="complete" data-id="${r.id}">اكتمل العدد</button>`;
+    actions += `<button class="btn btn-danger-ghost" data-act="cancel" data-id="${r.id}">إلغاء الطلب</button>`;
+  }
+  actions += `<a class="btn btn-wa" target="_blank" rel="noopener" href="${waShare(requestText(r))}">شارك الطلب على واتساب</a>`;
+  actions += `<button class="btn btn-ghost" data-act="copy" data-id="${r.id}">انسخ نص الطلب</button>`;
+
+  let extra = '';
+  if (r.my_response === 'accepted' && r.contact_phone) {
+    extra += `<div class="accepted-box"><strong>شكرًا إنك قبلت تتبرع ❤️</strong>
+      <p>ده رقم أهل الحالة، كلمهم واتفقوا على الميعاد. هتروح: ${esc(r.hospital)}</p>
+      <div class="actions">
+        <a class="btn btn-wa" target="_blank" rel="noopener" href="${waLink(r.contact_phone, `السلام عليكم، أنا متبرع فصيلة ${state.my_donor?.blood_type || ''} وقبلت طلب الدم (${r.blood_type}) في ${r.hospital}. نتفق على الميعاد؟`)}">كلمهم واتساب</a>
+        <a class="btn btn-call" href="tel:${esc(r.contact_phone)}">${esc(r.contact_phone)}</a>
+      </div></div>`;
+  }
+  if (r.mine && r.accepted_donors.length) {
+    extra += `<div class="accepted-box"><strong>متبرعين قبلوا طلبك (${r.accepted_donors.length}):</strong>` +
+      r.accepted_donors.map((d) => `
+        <p>${esc(d.name)} — فصيلة ${esc(d.blood_type)} — ${esc(d.area)}</p>
+        <div class="actions">
+          <a class="btn btn-wa" target="_blank" rel="noopener" href="${waLink(d.phone, `السلام عليكم ${d.name}، شكرًا إنك قبلت تتبرع بالدم (${r.blood_type}) في ${r.hospital}. نتفق على الميعاد؟`)}">كلمه واتساب</a>
+          <a class="btn btn-call" href="tel:${esc(d.phone)}">${esc(d.phone)}</a>
+        </div>`).join('') + `</div>`;
+  }
+  if (open && !r.mine && state.my_donor && r.fits_me && !r.eligible_me && r.eligible_from) {
+    extra += `<p class="hint">فصيلتك تناسب الطلب، بس لسه ماعدّاش 3 شهور على آخر تبرع. تقدر تتبرع من ${esc(r.eligible_from)}.</p>`;
+  }
+  if (open && !r.mine && !state.my_donor) {
+    extra += `<p class="hint">سجّل كمتبرع من صفحة «ملفي» عشان تقدر تقبل الطلب.</p>`;
+  }
+
+  return `<article class="card">
+    <div class="row">
+      <span class="blood-badge">${esc(r.blood_type)}</span>
+      <span class="status ${r.status}">${STATUS_AR[r.status]}</span>
+    </div>
+    <p class="hospital">المستشفى — المتبرع يروح هنا: ${esc(r.hospital)}</p>
+    <p class="meta">محتاجين ${r.bags} ${r.bags === 1 ? 'كيس' : 'أكياس'} · قبل ${r.accepted_count} · متبرعين مناسبين جاهزين: ${r.matching_donors}</p>
+    <div class="progress"><i style="width:${pct}%"></i></div>
+    ${extra}
+    <div class="actions">${actions}</div>
+  </article>`;
+}
+
+function renderRequests(el, list) {
+  el.innerHTML = list.length
+    ? list.map(requestCard).join('')
+    : '<div class="empty">مفيش طلبات هنا دلوقتي. ربنا يشفي كل مريض.</div>';
+}
+
+function bloodGrid(el, selected, onPick) {
+  el.innerHTML = state.blood_types.map((t) =>
+    `<button type="button" data-t="${t}" class="${t === selected ? 'selected' : ''}">${t}</button>`).join('');
+  el.querySelectorAll('button').forEach((b) => b.addEventListener('click', () => onPick(b.dataset.t)));
+}
+
+function render() {
+  if (!state) return;
+  $('#stat-donors').textContent = state.stats.donors;
+  $('#stat-open').textContent = state.stats.open_requests;
+  const badge = $('#open-badge');
+  badge.textContent = state.stats.open_requests;
+  badge.classList.toggle('hidden', state.stats.open_requests === 0);
+
+  const open = state.requests.filter((r) => r.status === 'searching' || r.status === 'found');
+  renderRequests($('#home-requests'), open.slice(0, 5));
+
+  let list = state.requests;
+  if (filter === 'matching') list = list.filter((r) => r.fits_me && (r.status === 'searching' || r.status === 'found'));
+  if (filter === 'mine') list = list.filter((r) => r.mine);
+  renderRequests($('#requests-list'), list);
+
+  // ملفي
+  const d = state.my_donor;
+  $('#donor-status').innerHTML = d
+    ? `<div class="accepted-box"><strong>انت مسجل كمتبرع ${esc(d.blood_type)}</strong>
+       <p>${d.eligible ? 'جاهز تتبرع دلوقتي ❤️' : `تقدر تتبرع تاني من ${esc(d.eligible_from)}`}</p></div>`
+    : '';
+  $('#donor-submit').textContent = d ? 'احفظ تعديلاتي' : 'سجّل كمتبرع';
+  $('#donor-delete').classList.toggle('hidden', !d);
+  if (d && !render._filled) {
+    const f = $('#donor-form');
+    f.name.value = d.name; f.area.value = d.area; f.phone.value = d.phone;
+    f.last_donation.value = d.last_donation || '';
+    donorBlood = d.blood_type;
+    render._filled = true;
+  }
+  bloodGrid($('#donor-blood'), donorBlood, (t) => { donorBlood = t; render(); });
+  $('#donor-compat').textContent = donorBlood
+    ? `فصيلة ${donorBlood} تقدر تتبرع لـ: ${state.can_donate_to[donorBlood].join('، ')}` : '';
+
+  bloodGrid($('#need-blood'), needBlood, (t) => { needBlood = t; render(); });
+  if (needBlood) {
+    const donors = state.blood_types.filter((t) => state.can_donate_to[t].includes(needBlood));
+    $('#need-compat').textContent = `فصيلة ${needBlood} تستقبل من: ${donors.join('، ')}`;
+  } else $('#need-compat').textContent = '';
+
+  const sel = $('#hospital-select');
+  if (!sel.options.length) {
+    sel.innerHTML = state.hospitals.map((h) => `<option>${esc(h)}</option>`).join('') +
+      '<option value="__other">مكان آخر…</option>';
+  }
+}
+
+// ---------- إجراءات الطلبات ----------
+document.addEventListener('click', async (e) => {
+  const btn = e.target.closest('[data-act]');
+  if (!btn) return;
+  const { act, id } = btn.dataset;
+  const r = state.requests.find((x) => x.id === id);
+  try {
+    if (act === 'copy') {
+      await navigator.clipboard.writeText(requestText(r));
+      toast('اتنسخ نص الطلب، الصقه في أي حتة');
+      return;
+    }
+    if (act === 'accept' && !confirm('متأكد إنك تقدر تروح تتبرع؟ رقمك هيظهر لأهل الحالة.')) return;
+    if (act === 'withdraw' && !confirm('هتعتذر عن التبرع؟ رقمك هيختفي من عند أهل الحالة.')) return;
+    if (act === 'complete' && !confirm('اكتمل عدد المتبرعين والطلب يتقفل؟')) return;
+    if (act === 'cancel' && !confirm('تلغي الطلب خالص؟')) return;
+    if (['accept', 'decline', 'withdraw'].includes(act))
+      await api(`/api/requests/${id}/respond`, { action: act });
+    else
+      await api(`/api/requests/${id}/${act}`, {});
+    toast(act === 'accept' ? 'ربنا يجازيك خير ❤️ رقم أهل الحالة ظهر تحت' : 'تم');
+    await loadState();
+  } catch (err) { toast(err.message); }
+});
+
+document.querySelectorAll('.chip').forEach((c) => c.addEventListener('click', () => {
+  filter = c.dataset.filter;
+  document.querySelectorAll('.chip').forEach((x) => x.classList.toggle('active', x === c));
+  render();
+}));
+$('#refresh-btn').addEventListener('click', () => loadState(true).catch((e) => toast(e.message)));
+
+// ---------- نموذج المتبرع ----------
+$('#donor-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const f = e.target;
+  const err = $('#donor-error');
+  err.textContent = '';
+  if (!donorBlood) { err.textContent = 'اختار فصيلة الدم'; return; }
+  if (!f.pledge.checked) { err.textContent = 'لازم توافق على تعهد التبرع المجاني'; return; }
+  try {
+    await api('/api/donor', {
+      name: f.name.value, blood_type: donorBlood, area: f.area.value,
+      phone: f.phone.value, last_donation: f.last_donation.value || null,
+    });
+    render._filled = false;
+    toast('اتسجلت كمتبرع ❤️ ربنا يجازيك خير');
+    await loadState();
+    go('requests');
+  } catch (ex) { err.textContent = ex.message; }
+});
+$('#donor-delete').addEventListener('click', async () => {
+  if (!confirm('تحذف ملفك كمتبرع خالص؟')) return;
+  try {
+    await api('/api/donor/delete', {});
+    render._filled = false; donorBlood = null;
+    $('#donor-form').reset();
+    toast('اتحذف ملفك');
+    await loadState();
+  } catch (ex) { toast(ex.message); }
+});
+
+// ---------- نموذج محتاج دم ----------
+$('#hospital-select').addEventListener('change', (e) => {
+  $('#hospital-other-wrap').classList.toggle('hidden', e.target.value !== '__other');
+});
+$('#bags-minus').addEventListener('click', () => { bags = Math.max(1, bags - 1); $('#bags-out').textContent = bags; });
+$('#bags-plus').addEventListener('click', () => { bags = Math.min(20, bags + 1); $('#bags-out').textContent = bags; });
+$('#need-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const f = e.target;
+  const err = $('#need-error');
+  err.textContent = '';
+  if (!needBlood) { err.textContent = 'اختار فصيلة الدم المطلوبة'; return; }
+  const hospital = f.hospital.value === '__other' ? f.hospital_other.value : f.hospital.value;
+  try {
+    await api('/api/requests', {
+      blood_type: needBlood, hospital, bags, contact_phone: f.contact_phone.value,
+    });
+    toast('اتنشر الطلب، ربنا يشفي مريضكم');
+    await loadState();
+    filter = 'mine';
+    document.querySelectorAll('.chip').forEach((x) => x.classList.toggle('active', x.dataset.filter === 'mine'));
+    render();
+    go('requests');
+  } catch (ex) { err.textContent = ex.message; }
+});
+
+// تحديث تلقائي كل 10 ثواني ولما ترجع للصفحة
+loadState().catch((e) => toast(e.message));
+setInterval(() => loadState().catch(() => {}), 10000);
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden) loadState().catch(() => {});
+});
+window.addEventListener('focus', () => loadState().catch(() => {}));
+
+// ---------- PWA: تحديث تلقائي بنافذة «في تحديث جديد» ----------
+function showUpdateModal(registration) {
+  if (document.getElementById('update-modal')) return;
+  const wrap = document.createElement('div');
+  wrap.className = 'modal-backdrop';
+  wrap.id = 'update-modal';
+  wrap.innerHTML = `
+    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="update-title">
+      <div class="modal-icon" aria-hidden="true">🩸</div>
+      <h2 id="update-title">في تحديث جديد</h2>
+      <p>نزلت نسخة أحدث من «متبرعين بالدم». دوس تحديث عشان تفتح على النسخة الجديدة على طول.</p>
+      <div class="actions">
+        <button class="btn btn-green big full" id="update-now">تحديث دلوقتي</button>
+        <button class="btn btn-ghost full" id="update-later">بعدين</button>
+      </div>
+    </div>`;
+  document.body.appendChild(wrap);
+  wrap.querySelector('#update-later').addEventListener('click', () => wrap.remove());
+  wrap.querySelector('#update-now').addEventListener('click', () => {
+    const waiting = registration.waiting;
+    if (waiting) {
+      // أول ما النسخة الجديدة تسيطر على الصفحة، نعمل إعادة تحميل مرة واحدة
+      let reloaded = false;
+      navigator.serviceWorker.addEventListener('controllerchange', () => {
+        if (reloaded) return;
+        reloaded = true;
+        window.location.reload();
+      });
+      waiting.postMessage({ type: 'SKIP_WAITING' });
+    } else {
+      window.location.reload();
+    }
+  });
+}
+
+if ('serviceWorker' in navigator) {
+  window.addEventListener('load', async () => {
+    try {
+      const registration = await navigator.serviceWorker.register('/sw.js');
+      const checkForUpdate = () => registration.update().catch(() => {});
+      // فحص دوري كل دقيقة، وعند فتح/رجوع الصفحة
+      setInterval(checkForUpdate, 60 * 1000);
+      document.addEventListener('visibilitychange', () => { if (!document.hidden) checkForUpdate(); });
+      window.addEventListener('focus', checkForUpdate);
+      window.addEventListener('online', checkForUpdate);
+
+      // لو في نسخة مستنية من قبل ما الصفحة تفتح
+      if (registration.waiting && navigator.serviceWorker.controller) showUpdateModal(registration);
+
+      registration.addEventListener('updatefound', () => {
+        const installing = registration.installing;
+        if (!installing) return;
+        installing.addEventListener('statechange', () => {
+          // النسخة الجديدة جاهزة وفي نسخة قديمة شغالة = ده تحديث
+          if (installing.state === 'installed' && navigator.serviceWorker.controller) {
+            showUpdateModal(registration);
+          }
+        });
+      });
+    } catch (e) {
+      console.warn('Service worker registration failed', e);
+    }
+  });
+}

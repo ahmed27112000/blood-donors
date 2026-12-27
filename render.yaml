@@ -1,0 +1,18 @@
+# Render Blueprint — متبرعين بالدم
+# في Render: New > Blueprint واختار الريبو، أو اعمل Web Service يدوي بنفس الإعدادات.
+services:
+  - type: web
+    name: blood-donors
+    runtime: node
+    plan: free
+    buildCommand: echo "no build needed"
+    startCommand: node server.js
+    healthCheckPath: /
+    envVars:
+      - key: NODE_VERSION
+        value: "20"
+      # املأ دول من لوحة Render (Environment) — متكتبش أي مفاتيح هنا في الكود
+      - key: SUPABASE_URL
+        sync: false
+      - key: SUPABASE_SERVICE_ROLE_KEY
+        sync: false

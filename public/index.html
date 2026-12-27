@@ -1,0 +1,150 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>متبرعين بالدم — المنصورة</title>
+<meta name="description" content="قطرة منك، حياة لغيرك. سجّل كمتبرع أو اطلب دم، والمطابقة بالفصيلة بتحصل فورًا. التبرع مجاني تمامًا.">
+<meta name="theme-color" content="#2e7d5b">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="icon" href="/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="topbar">
+  <div class="brand"><span class="drop" aria-hidden="true">🩸</span> متبرعين بالدم</div>
+  <div class="city">المنصورة</div>
+</header>
+
+<main id="app">
+  <!-- الرئيسية -->
+  <section class="page" id="page-home">
+    <div class="hero">
+      <h1>قطرة منك، حياة لغيرك</h1>
+      <p class="verse">﴿وَمَنْ أَحْيَاهَا فَكَأَنَّمَا أَحْيَا النَّاسَ جَمِيعًا﴾</p>
+      <p class="verse-src">سورة المائدة، الآية ٣٢</p>
+      <p class="hero-sub">سجّل كمتبرع، ولما حالة تحتاج فصيلتك هيوصلك الطلب. رقمك مايظهرش لحد إلا لو قبلت بنفسك.</p>
+      <div class="hero-actions">
+        <button class="btn btn-green big" data-go="donor">سجّل كمتبرع</button>
+        <button class="btn btn-coral big" data-go="need">محتاج دم دلوقتي</button>
+      </div>
+      <div class="stats">
+        <div><strong id="stat-donors">–</strong><span>متبرع مسجل</span></div>
+        <div><strong id="stat-open">–</strong><span>طلب مفتوح</span></div>
+      </div>
+      <p class="free-note">التبرع مجاني تمامًا، وممنوع البيع والشراء.</p>
+    </div>
+    <h2 class="section-title">طلبات مفتوحة دلوقتي</h2>
+    <div id="home-requests" class="cards"></div>
+  </section>
+
+  <!-- الطلبات -->
+  <section class="page hidden" id="page-requests">
+    <div class="page-head">
+      <h2>طلبات الدم</h2>
+      <button class="btn btn-ghost" id="refresh-btn">حدّث دلوقتي</button>
+    </div>
+    <div class="filters" role="tablist">
+      <button class="chip active" data-filter="all">الكل</button>
+      <button class="chip" data-filter="matching">تناسب فصيلتي</button>
+      <button class="chip" data-filter="mine">طلباتي</button>
+    </div>
+    <div id="requests-list" class="cards"></div>
+  </section>
+
+  <!-- ملفي / متبرع -->
+  <section class="page hidden" id="page-donor">
+    <h2>ملفي كمتبرع</h2>
+    <div id="donor-status"></div>
+    <form id="donor-form" novalidate>
+      <label>الاسم
+        <input name="name" type="text" autocomplete="name" placeholder="اسمك">
+      </label>
+      <fieldset>
+        <legend>فصيلة الدم</legend>
+        <div class="blood-grid" id="donor-blood"></div>
+        <p class="hint" id="donor-compat"></p>
+      </fieldset>
+      <label>المدينة / الحي
+        <input name="area" type="text" placeholder="مثال: جديلة، المنصورة">
+      </label>
+      <label>رقم الموبايل (خاص)
+        <input name="phone" type="tel" inputmode="tel" autocomplete="tel" placeholder="01xxxxxxxxx">
+      </label>
+      <p class="hint">رقمك مش هيظهر لأي حد، إلا لأهل حالة قبلت طلبها بنفسك.</p>
+      <label>آخر مرة اتبرعت (لو اتبرعت قبل كده)
+        <input name="last_donation" type="date">
+      </label>
+      <label class="check">
+        <input type="checkbox" name="pledge">
+        <span>أتعهد إن التبرع مجاني تمامًا ومن غير أي مقابل.</span>
+      </label>
+      <p class="error" id="donor-error"></p>
+      <button class="btn btn-green big full" type="submit" id="donor-submit">سجّل كمتبرع</button>
+    </form>
+    <button class="btn btn-danger-ghost full hidden" id="donor-delete">حذف ملفي كمتبرع</button>
+  </section>
+
+  <!-- محتاج دم -->
+  <section class="page hidden" id="page-need">
+    <h2>محتاج دم</h2>
+    <p class="hint">انشر الطلب، والمتبرعين اللي فصيلتهم تناسب وعدّى 3 شهور على آخر تبرعهم هيشوفوه على طول.</p>
+    <form id="need-form" novalidate>
+      <fieldset>
+        <legend>فصيلة الدم المطلوبة</legend>
+        <div class="blood-grid" id="need-blood"></div>
+        <p class="hint" id="need-compat"></p>
+      </fieldset>
+      <label>المستشفى — المتبرع هيروح هنا
+        <select name="hospital" id="hospital-select"></select>
+      </label>
+      <label class="hidden" id="hospital-other-wrap">اكتب المكان
+        <input name="hospital_other" type="text" placeholder="اسم المستشفى أو المكان">
+      </label>
+      <label>عدد الأكياس
+        <div class="stepper">
+          <button type="button" id="bags-minus" aria-label="قلل">−</button>
+          <output id="bags-out">1</output>
+          <button type="button" id="bags-plus" aria-label="زود">+</button>
+        </div>
+      </label>
+      <label>رقم التواصل (أهل الحالة)
+        <input name="contact_phone" type="tel" inputmode="tel" placeholder="01xxxxxxxxx">
+      </label>
+      <p class="hint">رقمك هيظهر بس للمتبرع اللي يقبل طلبك.</p>
+      <p class="error" id="need-error"></p>
+      <button class="btn btn-coral big full" type="submit">انشر الطلب</button>
+    </form>
+  </section>
+
+  <!-- إزاي بتشتغل -->
+  <section class="page hidden" id="page-how">
+    <h2>إزاي بتشتغل؟</h2>
+    <p class="hint">دايرة شغالة لوحدها، من غير مسؤول قاعد 24 ساعة.</p>
+    <ol class="steps">
+      <li><strong>طلب جديد</strong><span>أهل الحالة ينشروا الفصيلة والمستشفى وعدد الأكياس في ثواني.</span></li>
+      <li><strong>مطابقة فورية</strong><span>النظام يطابق الفصائل المتوافقة علميًا، بشرط مرور 3 شهور على آخر تبرع.</span></li>
+      <li><strong>تنبيه المتبرعين</strong><span>الطلب يظهر للمتبرعين المناسبين، واللي يقدر يقبل.</span></li>
+      <li><strong>تواصل مباشر</strong><span>بعد القبول بس، رقم المتبرع يظهر لأهل الحالة ورقمهم يظهر له، ويتفقوا على الميعاد.</span></li>
+      <li><strong>إغلاق وتذكير</strong><span>لما العدد يكمل الطلب يتقفل، وبعد 3 شهور المتبرع يبقى جاهز تاني.</span></li>
+    </ol>
+    <div class="notice">
+      <strong>التبرع مجاني تمامًا.</strong>
+      ممنوع بيع أو شراء الدم، وأرقام المتبرعين لا تُباع ولا تظهر إلا بعد القبول.
+    </div>
+    <p class="hint" style="text-align:center;margin-top:18px">نسخة البرنامج: <span id="app-version"></span></p>
+  </section>
+</main>
+
+<nav class="bottom-nav" aria-label="التنقل">
+  <button data-go="home" class="active"><span aria-hidden="true">🏠</span>الرئيسية</button>
+  <button data-go="requests"><span aria-hidden="true">🔔</span>الطلبات<span class="badge hidden" id="open-badge"></span></button>
+  <button data-go="donor"><span aria-hidden="true">❤️</span>ملفي</button>
+  <button data-go="need"><span aria-hidden="true">🩸</span>محتاج دم</button>
+  <button data-go="how"><span aria-hidden="true">؟</span>إزاي؟</button>
+</nav>
+
+<div id="toast" class="toast hidden" role="status"></div>
+<script src="app.js"></script>
+</body>
+</html>
